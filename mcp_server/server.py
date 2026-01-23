@@ -5,54 +5,132 @@ from mcp.server.fastmcp import FastMCP
 from models.user_info import UserSearchRequest, UserCreate, UserUpdate
 from user_client import UserClient
 
-#TODO:
-# 1. Create instance of FastMCP as `mcp` (or another name if you wish) with:
-#       - name="users-management-mcp-server",
-#       - host="0.0.0.0",
-#       - port=8005,
-#       - log_level="DEBUG"
-# 2. Create UserClient
+# Create FastMCP server instance
+# FastMCP is a framework that handles MCP protocol details automatically
+# - name: Server identifier for MCP protocol
+# - host="0.0.0.0": Listen on all network interfaces (allows external connections)
+# - port=8005: Standard port for this MCP server
+# - log_level="DEBUG": Detailed logging for development
+mcp = FastMCP(
+    name="users-management-mcp-server",
+    host="0.0.0.0",
+    port=8005,
+    log_level="DEBUG"
+)
+
+# Create UserClient instance
+# UserClient handles HTTP requests to User Service (REST API)
+# It abstracts all the HTTP communication details
+user_client = UserClient()
 
 
 # ==================== TOOLS ====================
-#TODO:
-# You need to add all the tools here. You will need to create 5 async methods and mark them as @mcp.tool() (if you
-# named FastMCP not as `mcp` then use the name that you have used). All tools return `str`.
-# https://gofastmcp.com/servers/tools
-# ---
-# Tools:
-# 1. `get_user_by_id`:-
-#       - Documentation: """Provides full user information by user_id""", will be used as tool description, also you
-#         can provide it with `description` parameter in `tool()` decorator
-#       - applies `user_id: int`
-#       - call UserClient `get_user` and return its result
-# 2. `delete_user`:-
-#       - Description: """Deletes user by user_id"""
-#       - applies `user_id: int`
-#       - call UserClient `delete_user` and return its result
-# 3. `search_user`:-
-#       - Description: """Searches for users by name, surname, email and gender"""
-#       - applies `search_user_request: UserSearchRequest`
-#       - call UserClient `search_users` with dumped dict (**search_user_request.model_dump()) and return its result
-# 4. `add_user`:-
-#       - Description: """Adds new user into the system"""
-#       - applies `user_create_model: UserCreate`
-#       - call UserClient `add_user` and return its result
-# 5. `update_user`:-
-#       - Description: """Updates user by user_id"""
-#       - applies `user_id: int, user_update_model: UserUpdate`
-#       - call UserClient `update_user` and return its result
+# Tools are async functions decorated with @mcp.tool()
+# The decorator registers the function as an MCP tool that AI agents can call
+# FastMCP automatically validates parameters using type hints and converts return values
+
+@mcp.tool()
+async def get_user_by_id(user_id: int) -> str:
+    """
+    Provides full user information by user_id
+    
+    Args:
+        user_id: ID of the user to retrieve
+        
+    Returns:
+        Formatted user information string in markdown format
+    """
+    # Call UserClient to fetch user data from User Service
+    # UserClient makes HTTP GET request to /v1/users/{user_id}
+    return await user_client.get_user(user_id)
+
+
+@mcp.tool()
+async def delete_user(user_id: int) -> str:
+    """
+    Deletes user by user_id
+    
+    Args:
+        user_id: ID of the user to delete
+        
+    Returns:
+        Success message or error description
+    """
+    # Call UserClient to delete user from User Service
+    # UserClient makes HTTP DELETE request to /v1/users/{user_id}
+    return await user_client.delete_user(user_id)
+
+
+@mcp.tool()
+async def search_user(search_user_request: UserSearchRequest) -> str:
+    """
+    Searches for users by name, surname, email and gender
+    
+    Args:
+        search_user_request: Pydantic model with optional search parameters
+            - name: First name (partial matching, case-insensitive)
+            - surname: Last name (partial matching, case-insensitive)
+            - email: Email address (partial matching, case-insensitive)
+            - gender: Exact match (male, female, other, prefer_not_to_say)
+            
+    Returns:
+        Formatted list of matching users in markdown format
+        
+    Note:
+        model_dump() converts Pydantic model to dict
+        ** unpacks dict as keyword arguments to the function
+    """
+    # Convert Pydantic model to dict and unpack as keyword arguments
+    # Example: UserSearchRequest(name="John") -> {"name": "John"} -> name="John"
+    # Call UserClient to search users in User Service
+    # UserClient makes HTTP GET request to /v1/users/search with query parameters
+    return await user_client.search_users(**search_user_request.model_dump())
+
+
+@mcp.tool()
+async def add_user(user_create_model: UserCreate) -> str:
+    """
+    Adds new user into the system
+    
+    Args:
+        user_create_model: Pydantic model with user data
+            Required fields: name, surname, email, about_me
+            Optional fields: phone, date_of_birth, address, gender, company, salary, credit_card
+            
+    Returns:
+        Success message with created user data or error description
+    """
+    # Call UserClient to create new user in User Service
+    # UserClient makes HTTP POST request to /v1/users with JSON body
+    return await user_client.add_user(user_create_model)
+
+
+@mcp.tool()
+async def update_user(user_id: int, user_update_model: UserUpdate) -> str:
+    """
+    Updates user by user_id
+    
+    Args:
+        user_id: ID of the user to update
+        user_update_model: Pydantic model with fields to update
+            All fields are optional - only provided fields will be updated
+            
+    Returns:
+        Success message with updated user data or error description
+    """
+    # Call UserClient to update user in User Service
+    # UserClient makes HTTP PUT request to /v1/users/{user_id} with JSON body
+    return await user_client.update_user(user_id, user_update_model)
 
 # ==================== MCP RESOURCES ====================
+# Resources are static content that MCP servers can provide to clients
+# This demonstrates that MCP servers can expose files, images, documents, etc.
+# The decorator registers the function as an MCP resource with a unique URI
 
-#TODO:
-# Provides screenshot with Swagger endpoints of User Service. We need for the case to show you that MCP servers can
-# provide some static resources.
-# https://gofastmcp.com/servers/resources
-# ---
-# Mark as `@mcp.resource` with:
-#   - uri = "users-management://flow-diagram"
-#   - mime_type="image/png"
+@mcp.resource(
+    uri="users-management://flow-diagram",
+    mime_type="image/png"
+)
 async def get_flow_diagram() -> bytes:
     """The Users Management Service flow diagram as PNG image"""
 
@@ -65,13 +143,11 @@ async def get_flow_diagram() -> bytes:
         return f.read()
 
 # ==================== MCP PROMPTS ====================
+# Prompts are pre-written instructions that help AI agents understand how to use tools effectively
+# They can be injected into conversations to guide AI behavior
+# The decorator registers the function as an MCP prompt
 
-#TODO:
-# Provides static prompts that can be used by Clients
-# https://gofastmcp.com/servers/prompts
-# ---
-# You need to mark as `prompt` two methods below
-
+@mcp.prompt()
 async def user_search_assistant_prompt() -> str:
     """Helps users formulate effective search queries"""
     return """
@@ -125,6 +201,7 @@ why certain approaches might be more effective for their goals.
 """
 
 
+@mcp.prompt()
 async def user_profile_creation_prompt() -> str:
     """Guides creation of realistic user profiles"""
     return """
@@ -200,6 +277,10 @@ When creating profiles, aim for diversity in:
 
 
 if __name__ == "__main__":
-    #TODO:
-    # Run server with `transport="streamable-http"`
-    raise NotImplementedError()
+    # Start the MCP server
+    # transport="streamable-http" enables:
+    #   - HTTP-based communication (standard web protocol)
+    #   - Streaming responses (data sent incrementally, not all at once)
+    #   - Better performance for large responses or real-time updates
+    # The server runs indefinitely until stopped (Ctrl+C)
+    mcp.run(transport="streamable-http")

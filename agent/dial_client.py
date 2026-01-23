@@ -5,15 +5,15 @@ from typing import Any
 from openai import AsyncAzureOpenAI
 
 from agent.models.message import Message, Role
-from agent.mcp_client import MCPClient
+from agent.mcp_client_manager import MCPClientManager
 
 
 class DialClient:
     """Handles AI model interactions and integrates with MCP client"""
 
-    def __init__(self, api_key: str, endpoint: str, tools: list[dict[str, Any]], mcp_client: MCPClient):
+    def __init__(self, api_key: str, endpoint: str, tools: list[dict[str, Any]], mcp_manager: MCPClientManager):
         self.tools = tools
-        self.mcp_client = mcp_client
+        self.mcp_manager = mcp_manager
         self.openai = AsyncAzureOpenAI(
             api_key=api_key,
             azure_endpoint=endpoint,
@@ -88,17 +88,28 @@ class DialClient:
             tool_args = json.loads(tool_call["function"]["arguments"])
 
             try:
-                #TODO:
-                # 1. Call `await self.mcp_client.call_tool(tool_name, tool_args)` and assign to `tool_result`
-                # 2. Create Message with:
-                #   - role=Role.TOOL
-                #   - content=str(tool_result)
-                #   - tool_call_id=tool_call["id"]
-                # 3. Append created message to `messages`
-                raise NotImplementedError()
+                # Step 1: Call tool through MCP manager
+                # MCP manager routes the call to the appropriate MCP client
+                tool_result = await self.mcp_manager.call_tool(tool_name, tool_args)
+                
+                # Step 2: Create message with tool result
+                # This message will be added to history so AI knows the result
+                tool_message = Message(
+                    role=Role.TOOL,  # Role is TOOL (message from tool)
+                    content=str(tool_result),  # Tool execution result (convert to string)
+                    tool_call_id=tool_call["id"],  # Call ID (links request and response)
+                )
+                
+                # Step 3: Append message to history
+                # Now AI will see tool result in next request
+                messages.append(tool_message)
+                
             except Exception as e:
+                # If error occurred during tool call
                 error_msg = f"Error: {e}"
                 print(f"Error: {error_msg}")
+                # Add error message to history
+                # AI will see error and can inform user
                 messages.append(
                     Message(
                         role=Role.TOOL,
