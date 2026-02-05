@@ -16,53 +16,58 @@ class MCPClient:
         self._process = None
 
     async def __aenter__(self):
-        #TODO:
-        # https://hub.docker.com/mcp/server/duckduckgo/overview
-        # https://github.com/nickclyde/duckduckgo-mcp-server
-        # 1. Create StdioServerParameters with:
-        #       - command="docker"
-        #       - args=["run", "--rm", "-i", self.docker_image]
-        # 2. Init `_stdio_context` with `stdio_client(server_params)`
-        # 3. Create `read_stream, write_stream` with `await self._stdio_context.__aenter__()`
-        #    when you run the app you can check that container was started locally: docker ps --filter 'ancestor=mcp/duckduckgo:latest'
-        # 4. Create ClientSession with `read_stream, write_stream` and assign to the `_session_context`
-        # 5. Init `session` with `await self._session_context.__aenter__()`
-        # 6. Call `self.session.initialize()`, and print its result (to check capabilities of MCP server later)
-        # 7. return self
-
+        # 1. Create StdioServerParameters: docker run --rm -i <image>
+        server_params = StdioServerParameters(
+            command="docker",
+            args=["run", "--rm", "-i", self.docker_image],
+        )
+        # 2. stdio_client spawns the process and yields read/write streams
+        self._stdio_context = stdio_client(server_params)
+        read_stream, write_stream = await self._stdio_context.__aenter__()
+        # 3. ClientSession talks JSON-RPC over these streams
+        self._session_context = ClientSession(read_stream, write_stream)
+        self.session = await self._session_context.__aenter__()
+        # 4. MCP handshake: negotiate protocol version and capabilities
         print("Initializing MCP session...")
         init_result = await self.session.initialize()
         print(f"Capabilities: {init_result.model_dump_json(indent=2)}")
-
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        #TODO:
-        # This is shutdown method.
-        # If session is present and session context is present as well then shutdown the session context (__aexit__ method with params)
-        # If stdio context is present then shutdown the stdio context (__aexit__ method with params)
-        raise NotImplementedError()
+        # Close in reverse order; swallow cleanup errors so the original exception
+        # (e.g. missing credentials) is what the user sees, not anyio task errors.
+        if self.session is not None and self._session_context is not None:
+            try:
+                await self._session_context.__aexit__(exc_type, exc_val, exc_tb)
+            except Exception as e:
+                print(f"Warning: error closing MCP session: {e}", flush=True)
+            self._session_context = None
+            self.session = None
+        if self._stdio_context is not None:
+            try:
+                await self._stdio_context.__aexit__(exc_type, exc_val, exc_tb)
+            except Exception as e:
+                print(f"Warning: error closing stdio transport: {e}", flush=True)
+            self._stdio_context = None
+        return False  # re-raise original exception if any
 
     async def get_tools(self) -> list[dict[str, Any]]:
         """Get available tools from MCP server"""
         if not self.session:
             raise RuntimeError("MCP client not connected. Call connect() first.")
 
-        #TODO:
-        # 1. Call `await self.session.list_tools()` and assign to `tools`
-        # 2. Return list with dicts:
-        #        [
-        #             {
-        #                 "type": "function",
-        #                 "function": {
-        #                     "name": tool.name,
-        #                     "description": tool.description,
-        #                     "parameters": tool.inputSchema
-        #                 }
-        #             }
-        #             for tool in tools.tools
-        #         ]
-        raise NotImplementedError()
+        tools_result = await self.session.list_tools()
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "parameters": getattr(tool, "inputSchema", None) or {},
+                },
+            }
+            for tool in tools_result.tools
+        ]
 
     async def call_tool(self, tool_name: str, tool_args: dict[str, Any]) -> Any:
         """Call a specific tool on the MCP server"""
@@ -70,29 +75,34 @@ class MCPClient:
             raise RuntimeError("MCP client not connected. Call connect() first.")
 
         print(f"    🔧 Calling `{tool_name}` with {tool_args}")
-        #TODO:
-        # 1. Call `await self.session.call_tool(tool_name, tool_args)` and assign to `tool_result: CallToolResult` variable
-        # 2. Get `content` with index `0` from `tool_result` and assign to `content` variable
-        # 3. print(f"    ⚙️: {content}\n")
-        # 4. If `isinstance(content, TextContent)` -> return content.text
-        #    else -> return content
-        raise NotImplementedError()
+        tool_result: CallToolResult = await self.session.call_tool(tool_name, tool_args)
+        content = tool_result.content[0] if tool_result.content else None
+        print(f"    ⚙️: {content}\n")
+        if content is None:
+            return None
+        if isinstance(content, TextContent):
+            return content.text
+        return content
 
     async def get_resources(self) -> list[Resource]:
         """Get available resources from MCP server"""
         if not self.session:
             raise RuntimeError("MCP client not connected.")
-        #TODO:
-        # Wrap into try/except (not all MCP servers have resources), get `list_resources` (it is async) and resources
-        # from it. In case of error print error and return an empty array
-        raise NotImplementedError()
+        try:
+            result = await self.session.list_resources()
+            return list(result.resources)
+        except Exception as e:
+            print(f"list_resources error: {e}")
+            return []
 
     async def get_prompts(self) -> list[Prompt]:
         """Get available prompts from MCP server"""
         if not self.session:
             raise RuntimeError("MCP client not connected.")
 
-        #TODO:
-        # Wrap into try/except (not all MCP servers have prompts), get `list_prompts` (it is async) and prompts
-        # from it. In case of error print error and return an empty array
-        raise NotImplementedError()
+        try:
+            result = await self.session.list_prompts()
+            return list(result.prompts)
+        except Exception as e:
+            print(f"list_prompts error: {e}")
+            return []
